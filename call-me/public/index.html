@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CareCall: get a check-in call</title>
+  <style>
+    :root { --accent: #2f6f5e; --bg: #f6f4ef; --text: #1f2a27; --muted: #5d6b66; --error: #b3261e; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; min-height: 100vh; display: grid; place-items: center;
+      background: var(--bg); color: var(--text);
+      font: 18px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    }
+    main {
+      width: min(440px, 92vw); background: #fff; border-radius: 16px;
+      padding: 32px; box-shadow: 0 4px 24px rgba(0,0,0,.06);
+    }
+    h1 { margin: 0 0 4px; font-size: 28px; }
+    p.lead { margin: 0 0 24px; color: var(--muted); }
+    label { display: block; font-weight: 600; margin: 16px 0 6px; }
+    input {
+      width: 100%; padding: 14px; font-size: 20px; border: 2px solid #d6d2c8;
+      border-radius: 10px;
+    }
+    input:focus { outline: none; border-color: var(--accent); }
+    .hint { font-size: 14px; color: var(--muted); margin-top: 4px; }
+    button {
+      width: 100%; margin-top: 24px; padding: 16px; font-size: 20px; font-weight: 600;
+      color: #fff; background: var(--accent); border: 0; border-radius: 10px; cursor: pointer;
+    }
+    button:disabled { opacity: .6; cursor: wait; }
+    #status { min-height: 1.5em; margin: 16px 0 0; font-weight: 500; }
+    #status.error { color: var(--error); }
+    #status.ok { color: var(--accent); }
+    [hidden] { display: none; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>📞 CareCall</h1>
+    <p class="lead">Type a phone number and our friendly assistant will call it for a quick daily check-in.</p>
+
+    <form id="call-form">
+      <label for="phone">Phone number</label>
+      <input id="phone" name="phone" type="tel" placeholder="+15551234567" autocomplete="tel" required>
+      <div class="hint">Include the country code, starting with +.</div>
+
+      <div id="code-field" hidden>
+        <label for="access-code">Access code</label>
+        <input id="access-code" name="accessCode" type="password" autocomplete="off">
+      </div>
+
+      <button id="call-button" type="submit">Call me</button>
+      <p id="status" role="status" aria-live="polite"></p>
+    </form>
+  </main>
+
+  <script>
+    const form = document.getElementById("call-form");
+    const button = document.getElementById("call-button");
+    const statusEl = document.getElementById("status");
+    const codeField = document.getElementById("code-field");
+
+    fetch("/api/config").then(r => r.json()).then(cfg => {
+      codeField.hidden = !cfg.accessCodeRequired;
+    }).catch(() => {});
+
+    function setStatus(text, kind) {
+      statusEl.textContent = text;
+      statusEl.className = kind || "";
+    }
+
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const phone = form.phone.value.trim();
+      if (!/^\+[1-9][\d\s()-]{7,}$/.test(phone)) {
+        setStatus("Please include the country code, like +15551234567.", "error");
+        return;
+      }
+      button.disabled = true;
+      setStatus("Starting the call…");
+      try {
+        const res = await fetch("/api/call", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ phone, accessCode: form.accessCode.value }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Something went wrong.");
+        setStatus("Calling now! Your phone should ring in a few seconds.", "ok");
+      } catch (err) {
+        setStatus(err.message, "error");
+      } finally {
+        button.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>

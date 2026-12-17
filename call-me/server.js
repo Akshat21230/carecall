@@ -1,0 +1,91 @@
+// CareCall "Call me" page.
+// Serves public/index.html and exposes POST /api/call, which asks Twilio to
+// phone the given number and connect the call to the Conversation Relay agent.
+require("dotenv").config();
+const express = require("express");
+const twilio = require("twilio");
+
+const {
+  TWILIO_ACCOUNT_SID,
+  TWILIO_AUTH_TOKEN,
+  TWILIO_PHONE_NUMBER,
+  CONVERSATION_RELAY_WS_URL,
+  WELCOME_GREETING = "Hi! This is CareCall, calling for your daily check-in. How are you feeling today?",
+  ACCESS_CODE,
+  PORT = 3000,
+} = process.env;
+
+const missing = ["TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN", "TWILIO_PHONE_NUMBER", "CONVERSATION_RELAY_WS_URL"]
+  .filter((name) => !process.env[name]);
+if (missing.length) {
+  console.error(`Missing environment variables: ${missing.join(", ")}. See .env.example.`);
+  process.exit(1);
+}
+
+const client = twilio(TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN);
+const app = express();
+app.set("trust proxy", 1); // Render/Railway/Fly sit behind a proxy; use the real visitor IP
+app.use(express.json());
+app.use(express.static("public"));
+
+// E.164: a plus sign, then 8 to 15 digits, not starting with 0.
+const E164 = /^\+[1-9]\d{7,14}$/;
+
+// Very small rate limit so one visitor can't start dozens of calls.
+const recentCalls = new Map(); // ip -> timestamp of last call
+const COOLDOWN_MS = 30 * 1000;
+
+// TwiML that tells Twilio to hand the call to the voice agent.
+function buildTwiml() {
+  const response = new twilio.twiml.VoiceResponse();
+  const connect = response.connect();
+  connect.conversationRelay({
+    url: CONVERSATION_RELAY_WS_URL,
+    welcomeGreeting: WELCOME_GREETING,
+  });
+  return response.toString();
+}
+
+app.get("/api/config", (req, res) => {
+  res.json({ accessCodeRequired: Boolean(ACCESS_CODE) });
+});
+
+app.post("/api/call", async (req, res) => {
+  const phone = String(req.body?.phone || "").replace(/[\s()-]/g, "");
+  const code = String(req.body?.accessCode || "");
+
+  if (ACCESS_CODE && code !== ACCESS_CODE) {
+    return res.status(401).json({ error: "That access code isn't right." });
+  }
+  if (!E164.test(phone)) {
+    return res.status(400).json({ error: "Enter the number with country code, like +15551234567." });
+  }
+
+  const last = recentCalls.get(req.ip) || 0;
+  if (Date.now() - last < COOLDOWN_MS) {
+    return res.status(429).json({ error: "Please wait 30 seconds before starting another call." });
+  }
+  recentCalls.set(req.ip, Date.now());
+
+  try {
+    const call = await client.calls.create({
+      to: phone,
+      from: TWILIO_PHONE_NUMBER,
+      twiml: buildTwiml(),
+    });
+    console.log(`Started call ${call.sid} to ${phone.slice(0, -4)}****`);
+    res.json({ ok: true, callSid: call.sid });
+  } catch (err) {
+    recentCalls.delete(req.ip);
+    console.error("Twilio error:", err.code, err.message);
+    // Trial accounts can only call verified numbers (Twilio error 21219).
+    const message = err.code === 21219
+      ? "This Twilio trial account can only call verified numbers. Verify it in the Twilio console first."
+      : "Couldn't start the call. Check the server logs.";
+    res.status(502).json({ error: message });
+  }
+});
+
+app.listen(PORT, () => {
+  console.log(`CareCall "Call me" page running on http://localhost:${PORT}`);
+});
