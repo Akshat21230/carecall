@@ -4,7 +4,8 @@
   "description": "CareCall 'Call me' page: enter a phone number and the CareCall voice agent calls it.",
   "main": "server.js",
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "try-agent": "node scripts/try-agent.js"
   },
   "engines": {
     "node": ">=18"

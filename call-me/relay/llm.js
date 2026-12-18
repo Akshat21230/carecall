@@ -29,6 +29,26 @@ async function getLLMReply({ conversationId, userText, history, call, signal }) 
   // whole phone loop (speech -> text -> reply -> speech) can be tested end to end.
   const turn = history.filter((m) => m.role === "user").length + 1;
   return `Thanks for telling me. I heard you say: "${userText}". This is placeholder reply number ${turn}.`;
+
+  // Example of the real thing with Claude, streamed so the caller hears it sooner
+  // (npm install @anthropic-ai/sdk, and set ANTHROPIC_API_KEY in .env):
+  //
+  //   const Anthropic = require("@anthropic-ai/sdk");
+  //   const anthropic = new Anthropic();
+  //   ...
+  //   const stream = anthropic.messages.stream({
+  //     model: "claude-haiku-5-5",            // fast model = shorter pauses on the call
+  //     max_tokens: 300,
+  //     system: PERSONA_PROMPT,
+  //     messages: [...history, { role: "user", content: userText }],
+  //   }, { signal });
+  //   return (async function* () {
+  //     for await (const event of stream) {
+  //       if (event.type === "content_block_delta" && event.delta.type === "text_delta") {
+  //         yield event.delta.text;
+  //       }
+  //     }
+  //   })();
 }
 
 /**

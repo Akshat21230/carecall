@@ -17,9 +17,27 @@ const FALLBACK_REPLY = "Sorry, I had a little trouble there. Could you say that 
  * @param {string} [options.path="/ws"]   Must match the path in CONVERSATION_RELAY_WS_URL.
  * @param {Function} options.getLLMReply  See llm.js.
  * @param {Function} [options.onCallEnd]  See llm.js.
+ * @param {Function} [options.verifyRequest]  (req) => boolean. Called on each new
+ *        connection; return false to reject it (used to check Twilio's signature).
+ * @param {boolean} [options.quiet=false]  Hide the [relay] log lines.
  */
-function attachConversationRelay(server, { path = "/ws", getLLMReply, onCallEnd = async () => {} }) {
-  const wss = new WebSocketServer({ server, path });
+function attachConversationRelay(server, {
+  path = "/ws",
+  getLLMReply,
+  onCallEnd = async () => {},
+  verifyRequest = () => true,
+  quiet = false,
+}) {
+  const log = quiet ? () => {} : console.log;
+  const wss = new WebSocketServer({
+    server,
+    path,
+    verifyClient: ({ req }) => {
+      const ok = verifyRequest(req);
+      if (!ok) console.warn("[relay] Rejected a WebSocket connection that wasn't signed by Twilio");
+      return ok;
+    },
+  });
 
   wss.on("connection", (ws) => {
     const session = {
@@ -53,7 +71,7 @@ function attachConversationRelay(server, { path = "/ws", getLLMReply, onCallEnd 
             direction: message.direction,
             customParameters: message.customParameters || {},
           };
-          console.log(`[relay] Call connected: ${message.callSid} (session ${message.sessionId})`);
+          log(`[relay] Call connected: ${message.callSid} (session ${message.sessionId})`);
           break;
 
         case "prompt": {
@@ -72,11 +90,11 @@ function attachConversationRelay(server, { path = "/ws", getLLMReply, onCallEnd 
           // the part of the reply they actually heard.
           session.currentTurn?.controller.abort();
           trimLastReply(session.history, message.utteranceUntilInterrupt);
-          console.log(`[relay] Interrupted after: "${message.utteranceUntilInterrupt || ""}"`);
+          log(`[relay] Interrupted after: "${message.utteranceUntilInterrupt || ""}"`);
           break;
 
         case "dtmf":
-          console.log(`[relay] Keypad digit pressed: ${message.digit}`);
+          log(`[relay] Keypad digit pressed: ${message.digit}`);
           break;
 
         case "error":
@@ -91,7 +109,7 @@ function attachConversationRelay(server, { path = "/ws", getLLMReply, onCallEnd 
 
     ws.on("close", async () => {
       session.currentTurn?.controller.abort();
-      console.log(`[relay] Call ended: ${session.call.callSid || "unknown call"}`);
+      log(`[relay] Call ended: ${session.call.callSid || "unknown call"}`);
       try {
         await onCallEnd({ conversationId: session.conversationId, history: session.history, call: session.call });
       } catch (err) {
@@ -102,7 +120,7 @@ function attachConversationRelay(server, { path = "/ws", getLLMReply, onCallEnd 
     ws.on("error", (err) => console.error("[relay] WebSocket error:", err.message));
   });
 
-  console.log(`Conversation Relay WebSocket listening on path ${path}`);
+  log(`Conversation Relay WebSocket listening on path ${path}`);
   return wss;
 }
 

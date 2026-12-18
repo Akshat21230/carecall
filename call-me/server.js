@@ -95,4 +95,17 @@ const server = app.listen(PORT, () => {
 });
 
 // Same server, same port: Twilio connects to wss://<your-host>/ws
-attachConversationRelay(server, { path: "/ws", getLLMReply, onCallEnd });
+attachConversationRelay(server, {
+  path: new URL(CONVERSATION_RELAY_WS_URL).pathname,
+  getLLMReply,
+  onCallEnd,
+  // Only accept connections Twilio signed with our auth token, so strangers who
+  // find the URL can't talk to the agent (and spend LLM credit). Twilio signs the
+  // exact wss:// URL from the TwiML, with no extra parameters.
+  verifyRequest: (req) => twilio.validateRequest(
+    TWILIO_AUTH_TOKEN,
+    req.headers["x-twilio-signature"] || "",
+    CONVERSATION_RELAY_WS_URL,
+    {},
+  ),
+});
