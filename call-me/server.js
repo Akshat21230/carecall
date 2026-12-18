@@ -1,9 +1,13 @@
-// CareCall "Call me" page.
-// Serves public/index.html and exposes POST /api/call, which asks Twilio to
-// phone the given number and connect the call to the Conversation Relay agent.
+// CareCall server.
+// - Serves the "Call me" page (public/index.html) and POST /api/call, which asks
+//   Twilio to phone the given number and connect the call to the voice agent.
+// - Hosts the Conversation Relay WebSocket at /ws (see relay/), where Twilio sends
+//   what the caller says and we send back what the agent should say.
 require("dotenv").config();
 const express = require("express");
 const twilio = require("twilio");
+const { attachConversationRelay } = require("./relay/conversation-relay");
+const { getLLMReply, onCallEnd } = require("./relay/llm");
 
 const {
   TWILIO_ACCOUNT_SID,
@@ -86,6 +90,9 @@ app.post("/api/call", async (req, res) => {
   }
 });
 
-app.listen(PORT, () => {
+const server = app.listen(PORT, () => {
   console.log(`CareCall "Call me" page running on http://localhost:${PORT}`);
 });
+
+// Same server, same port: Twilio connects to wss://<your-host>/ws
+attachConversationRelay(server, { path: "/ws", getLLMReply, onCallEnd });
