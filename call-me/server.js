@@ -1,9 +1,13 @@
-// CareCall "Call me" page.
-// Serves public/index.html and exposes POST /api/call, which asks Twilio to
-// phone the given number and connect the call to the Conversation Relay agent.
+// CareCall server.
+// - Serves the "Call me" page (public/index.html) and POST /api/call, which asks
+//   Twilio to phone the given number and connect the call to the voice agent.
+// - Hosts the Conversation Relay WebSocket at /ws (see relay/), where Twilio sends
+//   what the caller says and we send back what the agent should say.
 require("dotenv").config();
 const express = require("express");
 const twilio = require("twilio");
+const { attachConversationRelay } = require("./relay/conversation-relay");
+const { getLLMReply, onCallEnd } = require("./relay/llm");
 
 const {
   TWILIO_ACCOUNT_SID,
@@ -42,6 +46,11 @@ function buildTwiml() {
   connect.conversationRelay({
     url: CONVERSATION_RELAY_WS_URL,
     welcomeGreeting: WELCOME_GREETING,
+    // Make the agent harder to cut off by accident: a cough, a TV in the
+    // background, or the agent's own voice on speakerphone shouldn't stop it.
+    interruptSensitivity: "low", // only clear, sustained speech interrupts
+    ignoreBackchannel: true, // "yeah", "mm-hmm" don't count as interrupting
+    echoPromptFiltering: true, // drop the agent's own words picked up as echo
   });
   return response.toString();
 }
@@ -86,6 +95,25 @@ app.post("/api/call", async (req, res) => {
   }
 });
 
-app.listen(PORT, () => {
+const server = app.listen(PORT, () => {
   console.log(`CareCall "Call me" page running on http://localhost:${PORT}`);
+});
+
+// Same server, same port: Twilio connects to wss://<your-host>/ws
+attachConversationRelay(server, {
+  // Print what the caller said and what the agent replied. Handy while testing;
+  // set LOG_TRANSCRIPTS=false once deployed so health chats don't sit in logs.
+  logTranscripts: process.env.LOG_TRANSCRIPTS !== "false",
+  path: new URL(CONVERSATION_RELAY_WS_URL).pathname,
+  getLLMReply,
+  onCallEnd,
+  // Only accept connections Twilio signed with our auth token, so strangers who
+  // find the URL can't talk to the agent (and spend LLM credit). Twilio signs the
+  // exact wss:// URL from the TwiML, with no extra parameters.
+  verifyRequest: (req) => twilio.validateRequest(
+    TWILIO_AUTH_TOKEN,
+    req.headers["x-twilio-signature"] || "",
+    CONVERSATION_RELAY_WS_URL,
+    {},
+  ),
 });
