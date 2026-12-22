@@ -46,6 +46,11 @@ function buildTwiml() {
   connect.conversationRelay({
     url: CONVERSATION_RELAY_WS_URL,
     welcomeGreeting: WELCOME_GREETING,
+    // Make the agent harder to cut off by accident: a cough, a TV in the
+    // background, or the agent's own voice on speakerphone shouldn't stop it.
+    interruptSensitivity: "low", // only clear, sustained speech interrupts
+    ignoreBackchannel: true, // "yeah", "mm-hmm" don't count as interrupting
+    echoPromptFiltering: true, // drop the agent's own words picked up as echo
   });
   return response.toString();
 }
@@ -96,6 +101,9 @@ const server = app.listen(PORT, () => {
 
 // Same server, same port: Twilio connects to wss://<your-host>/ws
 attachConversationRelay(server, {
+  // Print what the caller said and what the agent replied. Handy while testing;
+  // set LOG_TRANSCRIPTS=false once deployed so health chats don't sit in logs.
+  logTranscripts: process.env.LOG_TRANSCRIPTS !== "false",
   path: new URL(CONVERSATION_RELAY_WS_URL).pathname,
   getLLMReply,
   onCallEnd,

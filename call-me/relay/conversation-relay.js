@@ -20,6 +20,7 @@ const FALLBACK_REPLY = "Sorry, I had a little trouble there. Could you say that 
  * @param {Function} [options.verifyRequest]  (req) => boolean. Called on each new
  *        connection; return false to reject it (used to check Twilio's signature).
  * @param {boolean} [options.quiet=false]  Hide the [relay] log lines.
+ * @param {boolean} [options.logTranscripts=false]  Also log the caller's words and the agent's replies.
  */
 function attachConversationRelay(server, {
   path = "/ws",
@@ -27,8 +28,10 @@ function attachConversationRelay(server, {
   onCallEnd = async () => {},
   verifyRequest = () => true,
   quiet = false,
+  logTranscripts = false,
 }) {
   const log = quiet ? () => {} : console.log;
+  const logTalk = logTranscripts && !quiet ? console.log : () => {};
   const wss = new WebSocketServer({
     server,
     path,
@@ -81,7 +84,10 @@ function attachConversationRelay(server, {
           if (message.last === false) break;
           const userText = session.partialPrompt.trim();
           session.partialPrompt = "";
-          if (userText) await handleTurn(session, userText, send, getLLMReply);
+          if (!userText) break;
+          logTalk(`[relay] Caller said: "${userText}"`);
+          await handleTurn(session, userText, send, getLLMReply);
+          if (session.lastReply) logTalk(`[relay] Agent replied: "${session.lastReply}"`);
           break;
         }
 
@@ -135,6 +141,7 @@ async function handleTurn(session, userText, send, getLLMReply) {
   const history = session.history.slice(); // what came before this message
   session.history.push({ role: "user", content: userText });
   const reply = { role: "assistant", content: "" };
+  session.lastReply = "";
 
   try {
     const result = await getLLMReply({
@@ -166,6 +173,7 @@ async function handleTurn(session, userText, send, getLLMReply) {
     console.error("[relay] getLLMReply failed:", err);
     send({ type: "text", token: FALLBACK_REPLY, last: true });
   } finally {
+    if (!signal.aborted) session.lastReply = reply.content || "";
     if (session.currentTurn === turn) session.currentTurn = null;
   }
 }
